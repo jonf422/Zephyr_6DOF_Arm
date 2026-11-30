@@ -1,0 +1,2 @@
+# Load Sysbuild board Kconfig descriptions.
+osource "C:/Users/jonf4/zephyrproject/zephyr/boards/weact/blackpill_f411ce/Kconfig.sysbuild"
