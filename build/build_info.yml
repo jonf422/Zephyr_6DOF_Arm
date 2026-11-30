@@ -1,0 +1,4 @@
+west:
+  command: C:\Users\jonf4\zephyrproject\.venv\Scripts\west build stm_zephyr_blink
+  topdir: C:\Users\jonf4\zephyrproject
+  version: 1.5.0
