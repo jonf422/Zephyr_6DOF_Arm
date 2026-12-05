@@ -1,0 +1,16 @@
+{
+  "zephyr-workbench.build.configurations": [
+    {
+      "name": "primary",
+      "board": "blackpill_f411ce",
+      "active": "true",
+      "default-runner": "stm32cubeprogrammer"
+    }
+  ],
+  "zephyr-workbench.westWorkspace": "${workspaceFolder}/../../../../../../../zephyrproject",
+  "zephyr-workbench.toolchain": "zephyr",
+  "zephyr-workbench.sdk": "${workspaceFolder}/../../../../../../../zephyr-sdk-1.0.1",
+  "zephyr-workbench.intellisense.provider": "cpptools",
+  "cmake.configureOnOpen": false,
+  "cmake.enableAutomaticKitScan": false
+}
