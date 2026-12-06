@@ -2,4 +2,4 @@
 .pio/
 .vscode/
 *.bin
-*.elf
+*.elfstm32f411ce_blinky/
