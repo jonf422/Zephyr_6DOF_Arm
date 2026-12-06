@@ -39,8 +39,8 @@ void to_control_arr(const XboxControlsState &s, control_arr_t *control_arr){
   control_arr->bt_x = s.buttonX ? 1 : 0;
   control_arr->bt_b = s.buttonB ? 1 : 0;
   //motor 5
-  control_arr->lt = s.leftTrigger > 0.75 ? 1 : 0;
-  control_arr->rt = s.rightTrigger > 0.75 ? 1 : 0;
+  control_arr->lt = s.leftTrigger > 0.5 ? 1 : 0;
+  control_arr->rt = s.rightTrigger > 0.5 ? 1 : 0;
   //motor 6
   control_arr->lb = s.leftBumper ? 1 : 0;
   control_arr->rb = s.rightBumper ? 1 : 0;
@@ -115,9 +115,14 @@ void loop() {
     to_control_arr(s, &control_arr);
 
     if(memcmp(&control_arr, &last, sizeof(control_arr_t)) != 0){ //compare with last state
-      //print_controller_in(s);
+      Serial.println("Controller state changed:");
+      Serial.print("Controller Input: ");
+      print_controller_in(s);
+
+      Serial.print("Control Array: ");
       print_control_arr(control_arr);
       send_controls_uart(control_arr);
+      Serial.println();
       last = control_arr;
     }
 
