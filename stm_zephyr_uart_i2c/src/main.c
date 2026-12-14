@@ -14,7 +14,7 @@
 static const struct gpio_dt_spec ob_led = GPIO_DT_SPEC_GET(OB_LED_ALIAS, gpios);
 
 //usart from console
-static const struct device *const usart1 = DEVICE_DT_GET(DT_CHOSEN(zephyr_console));
+static const struct device *const console_uart = DEVICE_DT_GET(DT_CHOSEN(zephyr_console));
 
 //servo motor
 static const struct pwm_dt_spec servo0 = PWM_DT_SPEC_GET(SERVO0_ALIAS);
@@ -99,8 +99,8 @@ int main(void){
         printk("Error: LED device %s is not ready\n", ob_led.port->name);
         return 0;
     }
-    if (!device_is_ready(usart1)) {
-        printk("Error: UART device %s is not ready\n", usart1->name);
+    if (!device_is_ready(console_uart)) {
+        printk("Error: UART device %s is not ready\n", console_uart->name);
         return 0;
     }
 
@@ -114,12 +114,12 @@ int main(void){
     }
 
     //register uart callback function for interrupt
-    ret = uart_irq_callback_user_data_set(usart1, uart_cb, NULL);
+    ret = uart_irq_callback_user_data_set(console_uart, uart_cb, NULL);
     if (ret < 0) {
         printk("Error %d: UART callback not set (interrupt-driven UART enabled?)\n", ret);
         return 0;
     }
-    uart_irq_rx_enable(usart1);
+    uart_irq_rx_enable(console_uart);
 
     //set servo to 90 degrees (middle position)
     ret = servo_set_deg(90);
@@ -127,7 +127,7 @@ int main(void){
         printk("Error %d: failed to set servo position\n", ret);
         return 0;
     }
-    
+
     printk("ALL DEVICES READY\nEnter a degree (0-180) to set the servo position:\n");
 
     while(1) {
