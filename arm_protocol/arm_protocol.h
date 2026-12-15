@@ -6,7 +6,7 @@
 
 //constants for arm protocol
 #define FRAME_START_BYTE 0xAA
-#define FRAME_LEN sizeof(arm_protocol_t) + sizeof(FRAME_START_BYTE)
+#define FRAME_LEN 6
 
 
 enum button_bits {
@@ -14,10 +14,11 @@ enum button_bits {
     DPAD_RIGHT = 1,
     DPAD_UP = 2,
     DPAD_DOWN = 3,
-    BTN_Y = 4,
-    BTN_A = 5,
-    BTN_X = 6,
-    BTN_B = 7,
+    BTN_X = 4,
+    BTN_B = 5,
+    BTN_Y = 6,
+    BTN_A = 7,
+
     LT = 8,
     RT = 9,
     LB = 10,
@@ -32,16 +33,21 @@ typedef struct {
 #define ARM_PROTOCOL_SIZE sizeof(arm_protocol_t)
 #define ARM_SET_BUTTON_BIT(bit) (uint16_t)(1u << (bit))
 
-uint8_t arm_frame_sum(arm_protocol_t *frame){
+uint16_t arm_frame_sum(arm_protocol_t *frame){
    return frame->count + frame->buttons;
 }
 
 void arm_frame_encode(arm_protocol_t *frame, uint8_t *out_buf){
+    //calculate checksum
+    uint16_t sum = arm_frame_sum(frame);
+
+    //encode frame into out_buf
     out_buf[0] = FRAME_START_BYTE;
     out_buf[1] = frame->count;
-    out_buf[2] = (uint8_t)(frame->buttons && 0xFF);
+    out_buf[2] = (uint8_t)(frame->buttons & 0xFF);
     out_buf[3] = (uint8_t)(frame->buttons >> 8);
-    out_buf[4] = arm_frame_sum(frame);
+    out_buf[4] = (uint8_t)(sum & 0xFF);
+    out_buf[5] = (uint8_t)(sum >> 8);
 }
 
 
