@@ -26,22 +26,22 @@ XboxController controller;
 control_arr_t control_arr = {0};
 
 void to_control_arr(const XboxControlsState &s, control_arr_t *control_arr){
-  //motor 1
+  //motor 0
   control_arr->dp_l = s.dpadLeft ? 1 : 0;
   control_arr->dp_r = s.dpadRight ? 1 : 0;
-  //motor 2
+  //motor 1
   control_arr->dp_u = s.dpadUp ? 1 : 0;
   control_arr->dp_d = s.dpadDown ? 1 : 0;
-  //motor 3
+  //motor 2
   control_arr->bt_y = s.buttonY ? 1 : 0;
   control_arr->bt_a = s.buttonA ? 1 : 0;
-  //motor 4
+  //motor 3
   control_arr->bt_x = s.buttonX ? 1 : 0;
-  control_arr->bt_b = s.buttonB ? 1 : 0;
-  //motor 5
+  control_arr-bt_b = s.buttonB ? 1 : 0;
+  //motor 4
   control_arr->lt = s.leftTrigger > 0.5 ? 1 : 0;
   control_arr->rt = s.rightTrigger > 0.5 ? 1 : 0;
-  //motor 6
+  //motor 5
   control_arr->lb = s.leftBumper ? 1 : 0;
   control_arr->rb = s.rightBumper ? 1 : 0;
 }
