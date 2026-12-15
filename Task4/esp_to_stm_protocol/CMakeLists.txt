@@ -7,9 +7,9 @@ set(SNIPPET cdc-acm-console) #enable console output over usb (cdc-acm)
 find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE}) #find Zephyr package for toolchain
 
 project(
-    stm_zephyr_uart_i2c 
+    esp_to_stm_protocol 
     VERSION 0.1.0
-    DESCRIPTION "A simple Zephyr project to showcase uart and i2c communications."
+    DESCRIPTION "A simple Zephyr project to establish the communication protocol between esp32 and stm32."
     LANGUAGES C
     )
 

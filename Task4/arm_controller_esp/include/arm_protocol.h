@@ -33,22 +33,38 @@ typedef struct {
 #define ARM_PROTOCOL_SIZE sizeof(arm_protocol_t)
 #define ARM_SET_BUTTON_BIT(bit) (uint16_t)(1u << (bit))
 
-uint16_t arm_frame_sum(arm_protocol_t *frame){
-   return frame->count + frame->buttons;
-}
 
-void arm_frame_encode(arm_protocol_t *frame, uint8_t *out_buf){
-    //calculate checksum
-    uint16_t sum = arm_frame_sum(frame);
+static inline void arm_frame_encode(arm_protocol_t *frame, uint8_t *out_buf){
 
     //encode frame into out_buf
     out_buf[0] = FRAME_START_BYTE;
     out_buf[1] = frame->count;
     out_buf[2] = (uint8_t)(frame->buttons & 0xFF);
     out_buf[3] = (uint8_t)(frame->buttons >> 8);
+
+    //calculate checksum
+    uint16_t sum = (uint16_t)(out_buf[1] + out_buf[2] + out_buf[3]);
     out_buf[4] = (uint8_t)(sum & 0xFF);
     out_buf[5] = (uint8_t)(sum >> 8);
 }
 
+static inline int arm_frame_decode(uint8_t *in_buf, arm_protocol_t *frame){
+    //decode frame from in_buf
+    if (in_buf[0] != FRAME_START_BYTE) { //check start byte
+        return -1;
+    }
+
+    uint16_t rx_sum = (uint16_t)in_buf[4] | ((uint16_t)in_buf[5] << 8);
+    uint16_t calc   = (uint16_t)(in_buf[1] + in_buf[2] + in_buf[3]);
+    //check checksum
+    if (rx_sum != calc) { 
+        return -1;
+    }
+
+    //pack decoded frame
+    frame->count = in_buf[1];
+    frame->buttons = (uint16_t)in_buf[2] | ((uint16_t)in_buf[3] << 8);
+    return 0;
+}
 
 #endif

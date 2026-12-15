@@ -2,51 +2,54 @@
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/drivers/pwm.h>
 #include <zephyr/drivers/uart.h>
+#include "arm_protocol.h"
 #include <stdlib.h>
 
 
 #define OB_LED_ALIAS    DT_ALIAS(ob_led)
 #define SERVO0_ALIAS    DT_ALIAS(servo0)
-#define LINE_MAX        32
+#define LINE_MAX        sizeof(arm_protocol_t)
 
 //******* define device structures from device tree (blackpill_f411ce.dts) and overlay (blackpill_f411ce.overlay) ********************
 //on board led
 static const struct gpio_dt_spec ob_led = GPIO_DT_SPEC_GET(OB_LED_ALIAS, gpios);
 
-//usart from console
-static const struct device *const console_uart = DEVICE_DT_GET(DT_CHOSEN(zephyr_console));
+//usart2 connected to esp32 (PA2 = TX, PA3 = RX), carries arm protocol frames
+static const struct device *const esp_uart = DEVICE_DT_GET(DT_NODELABEL(usart2));
 
-//servo motor
-static const struct pwm_dt_spec servo0 = PWM_DT_SPEC_GET(SERVO0_ALIAS);
-static const uint32_t min_pulse = DT_PROP(SERVO0_ALIAS, min_pulse);
-static const uint32_t max_pulse = DT_PROP(SERVO0_ALIAS, max_pulse);
 
 //UART READ FUNCTIONS AND MESSAGE QUEUE
 /*
  * message queue: K_MSGQ_DEFINE
  * ------------------------------
- * creates message queue at compile time for uart read data
- * stores data read from console uart into line_q message queue
- * 
+ * creates message queue at compile time for decoded arm protocol frames
+ * stores frames received from the esp32 over usart2 into line_q message queue
+ *
  * line_q: message queue name
- * LINE_MAX: maximum size of each message in the queue
- * 4: maximum number of messages in the queue
+ * LINE_MAX: size of each message in the queue (one decoded arm_protocol_t)
+ * 8: maximum number of messages in the queue
  * 4: alignment of the message queue
+ *
+ * frame_buf: raw bytes of the frame currently being received (FRAME_LEN bytes)
+ * frame_pos: number of bytes currently stored in frame_buf
 */
-K_MSGQ_DEFINE(line_q, LINE_MAX, 4, 4);
-static char rx_buf[LINE_MAX];
-static int rx_pos;
+K_MSGQ_DEFINE(line_q, LINE_MAX, 8, 4);
+static uint8_t frame_buf[FRAME_LEN];
+static uint8_t frame_pos;
 
-/* 
+/*
  * Function: uart_cb
  * ----------------------------------
  * callback function for uart interrupt
- * collects data from uart and stores in rx_buf until a newline or carriage return is received
- * stores complete lines in line_q message queue for processing in main loop
- * 
+ * discards bytes until FRAME_START_BYTE is received, then collects bytes in frame_buf
+ * once FRAME_LEN bytes are collected the frame is decoded (start byte + checksum check)
+ * valid frames are stored in line_q message queue for processing in main loop,
+ * invalid frames are dropped; either way frame_pos resets to look for the next start byte
+ *
  * dev: pointer to the uart device structure
  * user_data: pointer to user data (required for zephyr callback function, not used in this implementation)
- * uint8_t c: variable to store the character read from uart
+ * uint8_t c: variable to store the byte read from uart
+ * arm_protocol_t f: decoded frame (count + button bitmask)
 */
 static void uart_cb(const struct device *dev, void *user_data)
 {
@@ -58,39 +61,29 @@ static void uart_cb(const struct device *dev, void *user_data)
         return;
     }
     while (uart_fifo_read(dev, &c, 1) == 1) {
-        if (c == '\r' || c == '\n') {
-            if (rx_pos > 0) {
-                rx_buf[rx_pos] = '\0';
-                k_msgq_put(&line_q, rx_buf, K_NO_WAIT);  /* dropped if queue full */
-                rx_pos = 0;
-            }
-        } else if (rx_pos < LINE_MAX - 1) {
-            rx_buf[rx_pos++] = c;
+        if (frame_pos == 0 && c != FRAME_START_BYTE) {
+            continue; // ignore characters until start byte is received
         }
+        frame_buf[frame_pos++] = c; //add byte to frame buffer
+        if (frame_pos < FRAME_LEN){
+            continue; //wait until frame buffer full
+        }
+
+        //full frame received: decode and queue if valid (dropped if queue full)
+        arm_protocol_t f;
+        if (!arm_frame_decode(frame_buf, &f)) {
+            k_msgq_put(&line_q, &f, K_NO_WAIT);
+        }
+
+        frame_pos = 0;
     }
-}
-
-
-// SERVO CONTROL FUNCTION
-/*
- * Function: servo_set_deg
- * ----------------------------
- *  computes pulse width from inputted degree and sets the servo to that position
- * 
- *  deg: degree to set servo to (0-180)
- *  pulse: computed pulse width using min/max pulse width from device tree
- *  returns: 0 on success, negative error code on failure
- */
-static int servo_set_deg(int deg){
-    uint32_t pulse = min_pulse + (deg*(max_pulse-min_pulse)/180);
-    return pwm_set_pulse_dt(&servo0, pulse);
 }
 
 
 int main(void){
 
     int ret = 0;
-    char line[LINE_MAX];
+    arm_protocol_t msg;
 
     //check if devices are ready
     if (!pwm_is_ready_dt(&servo0)) {
@@ -101,8 +94,8 @@ int main(void){
         printk("Error: LED device %s is not ready\n", ob_led.port->name);
         return 0;
     }
-    if (!device_is_ready(console_uart)) {
-        printk("Error: UART device %s is not ready\n", console_uart->name);
+    if (!device_is_ready(esp_uart)) {
+        printk("Error: UART device %s is not ready\n", esp_uart->name);
         return 0;
     }
 
@@ -116,12 +109,12 @@ int main(void){
     }
 
     //register uart callback function for interrupt
-    ret = uart_irq_callback_user_data_set(console_uart, uart_cb, NULL);
+    ret = uart_irq_callback_user_data_set(esp_uart, uart_cb, NULL);
     if (ret < 0) {
         printk("Error %d: UART callback not set (interrupt-driven UART enabled?)\n", ret);
         return 0;
     }
-    uart_irq_rx_enable(console_uart);
+    uart_irq_rx_enable(esp_uart);
 
     //set servo to 90 degrees (middle position)
     ret = servo_set_deg(90);
@@ -130,27 +123,15 @@ int main(void){
         return 0;
     }
 
-    printk("ALL DEVICES READY\nEnter a degree (0-180) to set the servo position:\n");
+    printk("ALL DEVICES READY\n");
 
     while(1) {
-        //read from uart
-        k_msgq_get(&line_q, line, K_FOREVER); // wait for a line to be received
+        //read decoded frame from message queue
+        k_msgq_get(&line_q, &msg, K_FOREVER); // wait for a frame to be received
 
-        char *end;
-        long deg = strtol(line, &end, 10); //convert string to long int (base 10)
-        if (end == line || *end != '\0' || deg < 0 || deg > 180) { //verify: no leading characters, no junk trailing characters, and within range
-            printk("Invalid: \"%s\"\n", line);
-            continue;
-        }
+        //print frame count and button bitmask (bit positions defined in enum button_bits)
+        printk("count=%u buttons=0x%04X\n", msg.count, msg.buttons);
 
-        //update servo position
-        ret = servo_set_deg(deg);
-        if (ret < 0) {
-            printk("Error %d setting servo\n", ret);
-        } else {
-            printk("Servo -> %ld deg\n", deg);
-            gpio_pin_toggle_dt(&ob_led);        /* blink on each command */
-        }
     }
 
     return 0;
