@@ -1,6 +1,6 @@
 / {
 	aliases {
-		ob_led = &user_led;
+		ob-led = &user_led;
 		servo0 = &servo0;
 	};
 

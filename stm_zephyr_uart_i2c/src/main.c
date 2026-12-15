@@ -52,7 +52,9 @@ static void uart_cb(const struct device *dev, void *user_data)
 {
     uint8_t c;
 
-    if (!uart_irq_update(dev) || !uart_irq_rx_ready(dev)) {
+    uart_irq_update(dev);
+
+    if (uart_irq_rx_ready(dev) <= 0) {
         return;
     }
     while (uart_fifo_read(dev, &c, 1) == 1) {
