@@ -17,6 +17,13 @@
 
 #define LINE_MAX        sizeof(arm_protocol_t)
 
+#define CTRL_PERIOD_MS     20          //50 Hz control loop
+#define LINK_TIMEOUT_MS    200
+#define MAX_VEL_DPS        90.0f       //max joint speed, deg/s
+#define MAX_ACC_DPS2       360.0f      //max joint acceleration, deg/s^2
+
+K_TIMER_DEFINE(ctrl_timer, NULL, NULL); //control timer
+
 //******* define device structures from device tree (blackpill_f411ce.dts) and overlay (blackpill_f411ce.overlay) ********************
 //on board led
 static const struct gpio_dt_spec ob_led = GPIO_DT_SPEC_GET(OB_LED_ALIAS, gpios);
@@ -69,6 +76,16 @@ static const struct servo_dt_spec servos[NUM_SERVOS] = { //servos[servo_index] =
     [SERVO_WRIST_ROLL]  = SERVO_DT_SPEC_GET(SERVO_WRIST_ROLL_ALIAS),
     [SERVO_WRIST_PITCH] = SERVO_DT_SPEC_GET(SERVO_WRIST_PITCH_ALIAS),
     [SERVO_GRIPPER]     = SERVO_DT_SPEC_GET(SERVO_GRIPPER_ALIAS),
+};
+
+//Per-joint angle limits, in degrees.
+static const struct { float min; float max; } joint_limits[NUM_SERVOS] = {
+    [SERVO_BASE]        = { 0.0f, 180.0f },
+    [SERVO_SHOULDER]    = { 0.0f, 180.0f },
+    [SERVO_ELBOW]       = { 0.0f, 180.0f },
+    [SERVO_WRIST_ROLL]  = { 0.0f, 180.0f },
+    [SERVO_WRIST_PITCH] = { 0.0f, 180.0f },
+    [SERVO_GRIPPER]     = { 0.0f, 180.0f },
 };
 
 
@@ -203,13 +220,67 @@ int main(void){
 
     printk("ALL DEVICES READY\n");
 
+    const float dt = CTRL_PERIOD_MS / 1000.0f;
+    float pos[NUM_SERVOS], vel[NUM_SERVOS];
+
+    int last_cmd[NUM_SERVOS];
+
+    for (int j = 0; j < NUM_SERVOS; j++) {
+        pos[j] = 90.0f;
+        vel[j] = 0.0f;
+        last_cmd[j] = 90;
+    }
+
+    uint16_t buttons = 0;
+    int64_t  last_rx = 0;
+    bool     link_ok = false;
+
+    k_timer_start(&ctrl_timer, K_MSEC(CTRL_PERIOD_MS), K_MSEC(CTRL_PERIOD_MS));
+
     while(1) {
-        //read decoded frame from message queue
-        k_msgq_get(&line_q, &msg, K_FOREVER); // wait for a frame to be received
+       k_timer_status_sync(&ctrl_timer);          /* wait for the next 20 ms tick */
 
-        //print frame count and button bitmask (bit positions defined in enum button_bits)
-        printk("count=%u buttons=0x%04X\n", msg.count, msg.buttons);
+        /* 1. Take the newest frame (drain any backlog) */
+        while (k_msgq_get(&line_q, &msg, K_NO_WAIT) == 0) {
+            buttons = msg.buttons;
+            last_rx = k_uptime_get();
+        }
 
+        /* 2. Link supervision: no frame for 200 ms -> stop all joints */
+        bool ok = (k_uptime_get() - last_rx) < LINK_TIMEOUT_MS;
+        if (ok != link_ok) {
+            link_ok = ok;
+            gpio_pin_set_dt(&ob_led, link_ok);
+            printk(link_ok ? "LINK UP\n" : "LINK LOST - holding position\n");
+        }
+        if (!link_ok) {
+            buttons = 0;
+        }
+
+        /* 3. Per-joint motion control */
+        for (int j = 0; j < NUM_SERVOS; j++) {
+            int dir = (int)((buttons >> (2 * j)) & 1) - (int)((buttons >> (2 * j + 1)) & 1);
+
+            /* velocity command, then limit how fast velocity can change */
+            float v_target = dir * MAX_VEL_DPS;
+            float dv       = CLAMP(v_target - vel[j], -MAX_ACC_DPS2 * dt, MAX_ACC_DPS2 * dt);
+            vel[j] += dv;
+
+            /* integrate to position, then enforce joint limits */
+            pos[j] += vel[j] * dt;
+            if (pos[j] < joint_limits[j].min) { pos[j] = joint_limits[j].min; vel[j] = 0.0f; }
+            if (pos[j] > joint_limits[j].max) { pos[j] = joint_limits[j].max; vel[j] = 0.0f; }
+
+            /* only send an I2C write when the commanded angle changes */
+            int cmd = (int)(pos[j] + 0.5f);
+            if (cmd != last_cmd[j]) {
+                ret = servo_set_deg(j, cmd);
+                if (ret < 0) {
+                    printk("Error %d: servo %d\n", ret, j);
+                }
+                last_cmd[j] = cmd;
+            }
+        }
     }
 
     return 0;

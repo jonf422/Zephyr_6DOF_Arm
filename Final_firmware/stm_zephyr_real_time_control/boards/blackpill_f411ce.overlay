@@ -51,6 +51,8 @@
 };
 
 &i2c1 {
+	clock-frequency = <I2C_BITRATE_STANDARD>;
+
 	pca9685: pwm@40 {
 		compatible = "nxp,pca9685-pwm";
 		reg = <0x40>;
