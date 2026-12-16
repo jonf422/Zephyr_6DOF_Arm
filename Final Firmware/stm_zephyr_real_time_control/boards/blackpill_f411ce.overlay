@@ -1,0 +1,66 @@
+/ {
+	aliases {
+		ob-led = &user_led;
+		servo-base = &servo0;
+		servo-shoulder = &servo1;
+		servo-elbow = &servo2;
+		servo-wrist-roll = &servo3;
+		servo-wrist-pitch = &servo4;
+		servo-gripper = &servo5;
+		esp-uart = &usart2;
+	};
+
+
+	servo0: servo0 {
+		compatible = "pwm-servo";
+		pwms = <&pca9685 0 PWM_MSEC(20) PWM_POLARITY_NORMAL>;
+		min-pulse = <PWM_USEC(1000)>;
+		max-pulse = <PWM_USEC(2000)>;
+	};
+	servo1: servo1 {
+		compatible = "pwm-servo";
+		pwms = <&pca9685 1 PWM_MSEC(20) PWM_POLARITY_NORMAL>;
+		min-pulse = <PWM_USEC(1000)>;
+		max-pulse = <PWM_USEC(2000)>;
+	};
+	servo2: servo2 {
+		compatible = "pwm-servo";
+		pwms = <&pca9685 2 PWM_MSEC(20) PWM_POLARITY_NORMAL>;
+		min-pulse = <PWM_USEC(1000)>;
+		max-pulse = <PWM_USEC(2000)>;
+	};
+	servo3: servo3 {
+		compatible = "pwm-servo";
+		pwms = <&pca9685 3 PWM_MSEC(20) PWM_POLARITY_NORMAL>;
+		min-pulse = <PWM_USEC(1000)>;
+		max-pulse = <PWM_USEC(2000)>;
+	};
+	servo4: servo4 {
+		compatible = "pwm-servo";
+		pwms = <&pca9685 4 PWM_MSEC(20) PWM_POLARITY_NORMAL>;
+		min-pulse = <PWM_USEC(1000)>;
+		max-pulse = <PWM_USEC(2000)>;
+	};
+	servo5: servo5 {
+		compatible = "pwm-servo";
+		pwms = <&pca9685 5 PWM_MSEC(20) PWM_POLARITY_NORMAL>;
+		min-pulse = <PWM_USEC(1000)>;
+		max-pulse = <PWM_USEC(2000)>;
+	};
+
+};
+
+&i2c1 {
+	pca9685: pwm@40 {
+		compatible = "nxp,pca9685-pwm";
+		reg = <0x40>;
+		#pwm-cells = <3>;
+		status = "okay";
+	};
+};
+&usart2 {
+	pinctrl-0 = <&usart2_tx_pa2 &usart2_rx_pa3>;
+	pinctrl-names = "default";
+	current-speed = <115200>;
+	status = "okay";
+};
