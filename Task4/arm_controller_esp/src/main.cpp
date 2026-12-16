@@ -96,7 +96,9 @@ void loop() {
     //create a buffer to hold the encoded frame and encode it
     uint8_t out_buf[FRAME_LEN];
     arm_frame_encode(&arm_frame, out_buf);
-    printf("Sending frame: count=%d, buttons=0x%04X, checksum=0x%04X\n", arm_frame.count, arm_frame.buttons, arm_frame_sum(&arm_frame));
+    uint16_t checksum = (uint16_t)out_buf[4] | ((uint16_t)out_buf[5] << 8);
+    Serial.printf("Sending frame: count=%u, buttons=0x%04X, checksum=0x%04X\n",
+              arm_frame.count, arm_frame.buttons, checksum);
     
     
     //send the encoded frame over UART
