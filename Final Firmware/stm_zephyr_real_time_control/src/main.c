@@ -152,6 +152,8 @@ static void uart_cb(const struct device *dev, void *user_data)
 }
 
 
+
+
 int main(void){
 
     int ret = 0;
