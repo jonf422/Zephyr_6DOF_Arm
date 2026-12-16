@@ -86,10 +86,6 @@ int main(void){
     arm_protocol_t msg;
 
     //check if devices are ready
-    if (!pwm_is_ready_dt(&servo0)) {
-		printk("Error: PWM device %s is not ready\n", servo0.dev->name);
-        return 0;
-    }
     if (!gpio_is_ready_dt(&ob_led)) {
         printk("Error: LED device %s is not ready\n", ob_led.port->name);
         return 0;
@@ -115,13 +111,6 @@ int main(void){
         return 0;
     }
     uart_irq_rx_enable(esp_uart);
-
-    //set servo to 90 degrees (middle position)
-    ret = servo_set_deg(90);
-    if (ret < 0) {
-        printk("Error %d: failed to set servo position\n", ret);
-        return 0;
-    }
 
     printk("ALL DEVICES READY\n");
 
