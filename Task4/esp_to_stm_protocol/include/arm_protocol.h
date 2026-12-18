@@ -37,7 +37,7 @@ typedef struct {
 static inline void arm_frame_encode(arm_protocol_t *frame, uint8_t *out_buf){
 
     //encode frame into out_buf
-    out_buf[0] = FRAME_START_BYTE;
+    out_buf[0] = FRAME_START_BYTE; //0xAA
     out_buf[1] = frame->count;
     out_buf[2] = (uint8_t)(frame->buttons & 0xFF);
     out_buf[3] = (uint8_t)(frame->buttons >> 8);

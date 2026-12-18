@@ -1,0 +1,576 @@
+\documentclass{article}
+\usepackage{graphicx} % Required for inserting images
+\usepackage[margin=1in]{geometry}
+\usepackage{setspace}
+\usepackage{float}
+\usepackage{listings}
+\usepackage{hyperref}
+\usepackage{xcolor}
+\usepackage{amsmath}
+\usepackage{cleveref}
+\usepackage{enumitem}
+\usepackage{etoolbox}
+
+\AtBeginEnvironment{lstlisting}{\singlespacing}
+\graphicspath{{images/}}
+\lstset{
+    language=C,
+    basicstyle=\ttfamily\footnotesize,
+    keywordstyle=\color{blue},
+    commentstyle=\color{green!50!black},
+    numbers=left,
+    numberstyle=\tiny\color{gray},
+    breaklines=true,
+    frame=single,
+    tabsize=4,
+    captionpos=b,
+}
+\hypersetup{
+    colorlinks=true,
+    urlcolor=blue,
+    linkcolor=black,
+    citecolor=black
+}
+\setcounter{secnumdepth}{0}
+
+\doublespacing
+
+
+\title{A Zephyr RTOS-Based Control System for a 6-DOF Robotic Arm with Wireless Xbox Controller Input}
+\author{Jonathan Freed\\
+    \small\textit{Instructor: Dr. Barsic}\\
+    \small\textit{CMPE 3990 Microcontrollers II}\\
+    \small\textit{University of Vermont, College of Engineering and Mathematical Sciences}
+    }
+\date{December 17, 2026}
+
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\emph{\textbf{TODO:\\Intro System Architecture\\Task 0 Assembled Arm Picture\\Task 1 Results\\}}
+This report details the design and implementation of a control system for a six-degree-of-freedom (6-DOF) robotic arm operated by a wireless Xbox controller. The system is comprised of two microcontrollers; An ESP32 acts as a Bluetooth Low Energy bridge, pairs to the controller, reads its inputs, and forwards them as structured packets over UART. An STM32F411CE running the Zephyr real-time operating system (RTOS)
+
+    
+\end{abstract}
+\newpage
+
+\tableofcontents
+\newpage
+
+
+\section{Introduction}
+Robotic arms are a common way to showcase embedded control in practice. They combine user input, real-time communication, motion planning, and actuator control. This project builds the firmware and electronics for an open-source, 3D-printed six-degree-of-freedom (6-DOF) robotic arm \cite{omartronics_arm} and replaces its original Arduino-based, potentiometer-driven control with a wireless, RTOS-based control system operated by an Xbox controller.
+
+The original design reads six potentiometers and writes the matching servo
+positions directly, with no motion smoothing, communication protocol or
+safety behavior. This project instead treats the arm as a layered control
+system: user input arrives wirelessly, is passed between processors in a
+defined format, and is converted into limited, smooth joint motion by a
+fixed-rate control loop before reaching the servos.
+
+The main controller runs the Zephyr real-time operating system (RTOS)
+\cite{zephyr_getting_started}. Zephyr provides threads, message queues and
+timers for structuring concurrent tasks, such as receiving controller data
+while updating joint positions. It also describes hardware with a
+devicetree, which separates the hardware configuration from the application
+code, so the same code can drive different hardware by changing only the
+devicetree. The system is split across two microcontrollers, a common
+pattern in embedded products, which often pair a main control processor
+with a dedicated wireless chip. The STM32F411CE has no radio, so an ESP32
+handles the Bluetooth Low Energy (BLE) connection to the controller
+\cite{ble_gamepad_client} and forwards its inputs to the STM32F411CE over
+UART. The STM32F411CE runs all control logic and drives the six servos
+through a PCA9685 PWM controller \cite{nxp_pca9685} over I$^2$C.
+
+\subsubsection{Objectives}
+The project had the following objectives:
+\begin{itemize}
+    \item Read Xbox controller input over BLE and forward it to the main
+          controller with a reliable framed UART protocol.
+    \item Bring up the STM32F411 under Zephyr, configuring GPIO, UART, I$^2$C
+          and PWM through devicetree.
+    \item Implement a fixed-rate control loop that converts controller input
+          into smooth, velocity- and acceleration-limited joint motion within
+          per-joint angle limits.
+    \item Define safe behavior on startup and on loss of the wireless link.
+\end{itemize}
+
+\subsubsection{Scope}
+The servos used are hobby servos with internal position control. The
+STM32F411 generates position setpoints, but it receives no position feedback
+from the joints, so the system acts as a trajectory and supervision layer
+above the servos' internal control loops. Inverse kinematics (commanding the
+gripper's position in space) and external position sensing are outside the
+scope of this project.
+
+
+\subsection{Component List}
+\begin{table}[H]
+\centering
+\begin{tabular}{|l|c|l|}
+\hline
+\textbf{Component} & \textbf{Qty} & \textbf{Purpose} \\
+\hline
+WeAct Black Pill STM32F411CE & 1 & Main controller (Zephyr RTOS) \\
+ESP32 DevKitC & 1 & BLE-to-UART controller bridge \\
+Xbox Wireless Controller & 1 & User input over BLE \\
+PCA9685 16-channel PWM driver & 1 & Servo signal generation over I$^2$C \\
+MG996R servo & 3 & Base, shoulder and elbow joints \\
+SG90 servo & 3 & Wrist pitch, wrist roll and gripper \\
+ST-LINK/V2 programmer & 1 & Flashing and debugging (SWD) \\
+6806ZZ ball bearing & 1 & Base rotation \\
+3D-printed arm parts & -- & Arm structure \cite{omartronics_arm} \\
+M2, M2.5 and M3 fasteners & -- & Assembly \\
+Bench power supply & 1 & 5V Servo power \\
+Oscilloscope & 1 & Testing\\
+\hline
+\end{tabular}
+\caption{Hardware components.}
+\label{tab:components}
+\end{table}
+
+\subsection{System Architecture}
+
+\begin{figure}
+    \centering
+    \includegraphics[width=0.7\textwidth]{images/Omartronics_Arm.png}
+    \caption{System Architecture}
+    \label{fig:sys_arch}
+\end{figure}
+
+\subsection{Report Organization}
+Task 0 covers assembling the arm and setting up the Zephyr development
+environment. Task I reads the Xbox controller using the ESP32. Tasks II and
+III bring up the STM32F411's peripherals under Zephyr, first with GPIO and
+on-chip timer PWM, then with UART input controlling the PCA9685 over I$^2$C.
+Task IV defines the UART protocol between the two processors, and Task V
+combines all the subsystems into the real-time joint control system.
+
+\section{Task 0 - Setup}
+\subsection{Building the Arm}
+The arm was assembled from the 3D-printed parts and instructions in the
+open-source build guide \cite{omartronics_arm}.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.7\textwidth]{images/Omartronics_Arm.png}
+    \caption{Arm Reference Design}
+    \label{fig:arm_reference}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[angle=-90, width=.7\textwidth]{images/Omartronics_Arm_Assembled.jpeg}
+    \caption{Assembled Arm}
+    \label{fig:arm_assembled}
+\end{figure}
+
+\subsection{Installing Zephyr}
+Zephyr was installed on Windows following the official Getting Started
+Guide \cite{zephyr_getting_started}. The host dependencies (Python, CMake,
+Ninja, Git and the devicetree compiler) were installed with \texttt{winget}.
+A Python virtual environment was then created for Zephyr's meta-tool,
+\texttt{west}, which was used to download Zephyr and its modules and to
+install the Zephyr SDK:
+
+\begin{lstlisting}[caption={Zephyr workspace and SDK installation.}, label={lst:zephyr_install}]
+> pip install west
+> west init C:\Users\jonf4\zephyrproject
+> cd C:\Users\jonf4\zephyrproject
+> west update
+> west zephyr-export
+> west packages pip --install
+> west sdk install
+\end{lstlisting}
+
+The SDK installation failed at first because its setup script requires
+7-Zip to extract the toolchain. After 7-Zip was installed and added to the
+user \texttt{PATH}, the SDK setup script was run again manually, which
+installed the ARM toolchain and registered the SDK with CMake. Before that
+rerun, builds failed because CMake could not locate the SDK.
+
+To build applications stored outside the Zephyr workspace, the
+\texttt{ZEPHYR\_BASE} environment variable was set to the Zephyr source
+directory. A PowerShell profile function was also added to activate the
+virtual environment from any directory. Development was then moved into
+Visual Studio Code with the Workbench for Zephyr extension, which was
+pointed at the existing workspace and SDK.
+
+The final environment used Zephyr 4.5.99, Zephyr SDK 1.0.1 and
+STM32CubeProgrammer 2.23.0.
+
+\subsection{Flashing Zephyr Blink Sample to STM32F411CE}
+
+The Black Pill is supported in Zephyr as the \texttt{blackpill\_f411ce}
+board \cite{zephyr_blackpill}, whose devicetree already defines the onboard
+LED on pin PC13. The Blinky sample was built for this board and flashed
+through an ST-LINK/V2 connected to the Black Pill's SWD header (SWDIO,
+SWCLK, GND and 3.3\,V).
+
+\begin{lstlisting}[caption={Building and flashing the Blinky sample.}, label={lst:west_flash}]
+> west build -p always -b blackpill_f411ce samples\basic\blinky
+> west flash --runner stm32cubeprogrammer
+\end{lstlisting}
+
+Two problems came up during flashing. First, the board's default flash
+method is USB DFU, which requires the \texttt{dfu-util} tool, so the
+STM32CubeProgrammer runner had to be selected explicitly to use the ST-LINK.
+To make this the default for later projects, the following line was added
+to each application's \texttt{CMakeLists.txt}:
+
+\begin{lstlisting}[caption=CMakeLists Set STM32CubeProgrammer, label={lst:cmake_programmer}]
+set(BOARD_FLASH_RUNNER stm32cubeprogrammer)
+\end{lstlisting}
+
+Second, the programmer detected the target's supply voltage but reported
+\texttt{Unable to get core ID}, meaning it could not communicate with the
+processor over SWD. The runner uses a hardware reset by default, which
+requires the ST-LINK's reset line to be connected, and this was not wired
+at first. Holding the Black Pill's NRST button while the flash command
+started, so the programmer connected while the chip was held in reset,
+resolved the problem.
+
+After fixing these issues, the Blinky sample was successfully flashed, and the on-board LED is toggled every 1 second.
+
+\section{Task I - Reading an Xbox Controller over BLE using ESP32}
+In Task I, an ESP32 is programmed to pair with an Xbox controller and read button inputs using the BLE-Gamepad-Client library \cite{ble_gamepad_client}. The controller inputs are then packaged into a custom data structure containing binary values for each of the 12 buttons used. For each of the 6 motors, one button will increase the angle, and a separate button will reduce the angle. Analog inputs from joysticks were not used because the only controller available has severe stick drift.
+
+\begin{lstlisting}[caption=PlatformIO Initialization File, label={lst:pio_ini}]
+    [env:esp32dev]
+    platform = espressif32
+    board = esp32dev
+    framework = arduino
+    monitor_speed = 115200
+    lib_deps = 
+        tbekas/BLE-Gamepad-Client@^0.12.1
+\end{lstlisting}
+In order to use the library, a dependency is declared in the platformio.ini file (\cref{lst:pio_ini}). Additionally, \verb|BLEGamepadClient.h| is included at the top of \verb|main.cpp|. Next, in setup, two serial channels are enabled, as well as the on-board LED. The first serial channel will be for printing logs to the console, while the second channel is connected to the ESP32's RX2 and TX2 pins for UART communication. To connect to the controller, an object of type \verb|XboxController| is declared, and \verb|controller.begin()| is called. After connection, the main loop begins.
+
+\begin{lstlisting}[caption=Main Loop, label={lst:task1_loop}]
+    void loop() {
+      //read controller state and convert to control_arr_t
+      static control_arr_t last = {0}; //store last state to detect changes
+    
+      if(controller.isConnected()){
+        //read controller
+        XboxControlsState s;
+        controller.read(&s);
+    
+        //convert to control_arr_t
+        to_control_arr(s, &control_arr);
+    
+        if(memcmp(&control_arr, &last, sizeof(control_arr_t)) != 0){ //compare with last state
+          Serial.println("Controller state changed:");
+          Serial.print("Controller Input: ");
+          print_controller_in(s);
+    
+          Serial.print("Control Array: ");
+          print_control_arr(control_arr);
+          send_controls_uart(control_arr);
+          Serial.println();
+          last = control_arr;
+        }
+    
+      }
+    
+      else{
+        Serial.println("controller not connected");
+        led_state = !led_state; // Blink LED while disconnected
+        digitalWrite(LED_PIN, led_state);
+        last = control_arr_t(); // Reset so the first state prints on reconnect
+      }
+      delay(20);
+    }
+\end{lstlisting}
+
+The main loop runs at approximately 50Hz due to the 20ms delay at the end of the loop. This matches the speed of the eventual control loop of the arm. Every iteration, the controller is read, and its inputs placed in an object of type \verb|XboxControlsState|. Then, a function is called to transform this input into the custom controls data struct which will be passed to the STM32 (\cref{lst:control_arr}). A \verb|memcmp()| is called based on the last control array, and if it has changed, the console logs the input from the controller as well as the control array.
+
+\begin{lstlisting}[caption=Control Array Data Struct, label={lst:control_arr}]
+    typedef struct{
+      uint8_t dp_u;
+      uint8_t dp_d;
+      uint8_t dp_l;
+      uint8_t dp_r;
+      uint8_t bt_a;
+      uint8_t bt_b;
+      uint8_t bt_x;
+      uint8_t bt_y;
+      uint8_t lt;
+      uint8_t rt;
+      uint8_t lb;
+      uint8_t rb;
+    } control_arr_t;
+    
+    void to_control_arr(const XboxControlsState &s, control_arr_t *control_arr){
+      //motor 0
+      control_arr->dp_l = s.dpadLeft ? 1 : 0;
+      control_arr->dp_r = s.dpadRight ? 1 : 0;
+      //motor 1
+      control_arr->dp_u = s.dpadUp ? 1 : 0;
+      control_arr->dp_d = s.dpadDown ? 1 : 0;
+      //motor 2
+      control_arr->bt_y = s.buttonY ? 1 : 0;
+      control_arr->bt_a = s.buttonA ? 1 : 0;
+      //motor 3
+      control_arr->bt_x = s.buttonX ? 1 : 0;
+      control_arr->bt_b = s.buttonB ? 1 : 0;
+      //motor 4
+      control_arr->lt = s.leftTrigger > 0.5 ? 1 : 0;
+      control_arr->rt = s.rightTrigger > 0.5 ? 1 : 0;
+      //motor 5
+      control_arr->lb = s.leftBumper ? 1 : 0;
+      control_arr->rb = s.rightBumper ? 1 : 0;
+    }    
+\end{lstlisting}
+
+The buttons used are as follows:
+\begin{table}[H]
+\centering
+\begin{tabular}{|c|l|c|c|}
+\hline
+\textbf{Motor} & \textbf{Joint} & \textbf{+ Angle} & \textbf{$-$ Angle} \\
+\hline
+0 & Base        & D-pad Left    & D-pad Right    \\
+1 & Shoulder    & D-pad Up      & D-pad Down     \\
+2 & Elbow       & Y             & A              \\
+3 & Wrist roll  & X             & B              \\
+4 & Wrist pitch & Left Trigger  & Right Trigger  \\
+5 & Gripper     & Left Bumper   & Right Bumper   \\
+\hline
+\end{tabular}
+\caption{Xbox controller button mapping.}
+\label{tab:controller_button_table}
+\end{table}
+
+\subsection{Results}
+
+
+
+
+\section{Task II - Board Bring-up for GPIO and PWM Output}
+
+\subsection{Circuit Image}
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.7\textwidth]{images/Task_2_circuit.jpeg}
+    \caption{Task 2 Circuit Image}
+    \label{fig:task2_circuit}
+\end{figure}
+
+\subsection{Results}
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.7\textwidth]{images/Task_2_timing.png}
+    \caption{Timing of Peripherals}
+    \label{fig:task2_timing}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.7\textwidth]{images/Task_2_pulse.png}
+    \caption{Pulse Width}
+    \label{fig:task2_pwm}
+\end{figure}
+
+\section{Task III - Interrupt-Driven UART Control of I$^2$C PCA9685 Servo Driver}
+\subsection{Circuit Image}
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.5\linewidth]{images/Task_3_circuit.jpeg}
+    \caption{Task 3 Circuit Image}
+    \label{fig:task3_circuit}
+\end{figure}
+
+\subsection{Results}
+\begin{lstlisting}[caption=Serial Monitor Commands, label={lst:task4_commands}]
+    ---- Opened the serial port COM3 ----
+    *** Booting Zephyr OS build v4.5.0-4947-g539c61a4d2af ***
+    ALL DEVICES READY
+    Enter a degree (0-180) to set the servo position:
+    ---- Sent utf8 encoded message: "0\n" ----
+    Servo -> 0 deg
+    ---- Sent utf8 encoded message: "180\n" ----
+    Servo -> 180 deg
+\end{lstlisting}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.7\textwidth]{images/Task_3_90.png}
+    \caption{PCA9685 Channel 0 Output 90\textdegree}
+    \label{fig:task4_scope90}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.7\textwidth]{images/Task_3_0.png}
+    \caption{PCA9685 Channel 0 Output 0\textdegree}
+    \label{fig:task4_scope0}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.7\textwidth]{images/Task_3_180.png}
+    \caption{PCA9685 Channel 0 Output 180\textdegree}
+    \label{fig:task4_scope180}
+\end{figure}
+
+
+\section{Task IV - ESP32 to STM32 UART Frame Protocol}
+
+\subsection{Arm Protocol Header File}
+\begin{lstlisting}[caption=Arm Protocol Header File, label={lst:arm_protocol}]
+    #ifndef ARM_PROTOCOL_H
+    #define ARM_PROTOCOL_H
+    
+    #include <stdint.h>
+    #include <stdio.h>
+    
+    //constants for arm protocol
+    #define FRAME_START_BYTE 0xAA
+    #define FRAME_LEN 6
+    
+    
+    enum button_bits {
+        DPAD_LEFT = 0,
+        DPAD_RIGHT = 1,
+        DPAD_UP = 2,
+        DPAD_DOWN = 3,
+        BTN_X = 4,
+        BTN_B = 5,
+        BTN_Y = 6,
+        BTN_A = 7,
+    
+        LT = 8,
+        RT = 9,
+        LB = 10,
+        RB = 11
+    };
+    
+    typedef struct {
+        uint8_t count;
+        uint16_t buttons;
+    } arm_protocol_t;
+    
+    #define ARM_PROTOCOL_SIZE sizeof(arm_protocol_t)
+    #define ARM_SET_BUTTON_BIT(bit) (uint16_t)(1u << (bit))
+    
+    
+    static inline void arm_frame_encode(arm_protocol_t *frame, uint8_t *out_buf){
+    
+        //encode frame into out_buf
+        out_buf[0] = FRAME_START_BYTE;
+        out_buf[1] = frame->count;
+        out_buf[2] = (uint8_t)(frame->buttons & 0xFF);
+        out_buf[3] = (uint8_t)(frame->buttons >> 8);
+    
+        //calculate checksum
+        uint16_t sum = (uint16_t)(out_buf[1] + out_buf[2] + out_buf[3]);
+        out_buf[4] = (uint8_t)(sum & 0xFF);
+        out_buf[5] = (uint8_t)(sum >> 8);
+    }
+    
+    static inline int arm_frame_decode(uint8_t *in_buf, arm_protocol_t *frame){
+        //decode frame from in_buf
+        if (in_buf[0] != FRAME_START_BYTE) { //check start byte
+            return -1;
+        }
+    
+        uint16_t rx_sum = (uint16_t)in_buf[4] | ((uint16_t)in_buf[5] << 8);
+        uint16_t calc   = (uint16_t)(in_buf[1] + in_buf[2] + in_buf[3]);
+        //check checksum
+        if (rx_sum != calc) { 
+            return -1;
+        }
+    
+        //pack decoded frame
+        frame->count = in_buf[1];
+        frame->buttons = (uint16_t)in_buf[2] | ((uint16_t)in_buf[3] << 8);
+        return 0;
+    }
+    
+    #endif
+\end{lstlisting}
+
+\subsection{Updated ESP File}
+\begin{lstlisting}[caption=Terminal Output of ESP, label={lst:updated_communication}]
+    Sending frame: count=226, buttons=0x0001, checksum=0x00E3
+    Sending frame: count=66, buttons=0x0002, checksum=0x0044
+    Sending frame: count=54, buttons=0x0004, checksum=0x003A
+    Sending frame: count=101, buttons=0x0008, checksum=0x006D
+    Sending frame: count=114, buttons=0x0040, checksum=0x00B2
+    Sending frame: count=24, buttons=0x0080, checksum=0x0098
+\end{lstlisting}
+
+\subsection{ESP32 to STM32 Communication}
+    
+\subsection{Results}
+\begin{lstlisting}[caption=Left D-Pad]
+    Sending frame: count=231, buttons=0x0001, checksum=0x00E8
+\end{lstlisting}
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.7\textwidth]{images/Task_4_ldp.png}
+    \caption{Left D-Pad}
+    \label{fig:task4_ldp}
+\end{figure}
+
+
+
+\section{Task V - Real-Time Joint Control}
+\section{Conclusion}
+\subsection{Disclosures}
+
+
+\newpage
+
+\begin{thebibliography}{99}
+\addcontentsline{toc}{section}{References}
+
+\bibitem{omartronics_arm}
+OmArTronics, ``DIY 6 DOF robotic arm build,'' [Online]. Available:
+\url{https://omartronics.com/diy-6-dof-robotic-arm-build/}. Accessed: Dec. 2026.
+
+\bibitem{zephyr_blackpill}
+The Zephyr Project, ``WeAct Studio Black Pill STM32F411CE,'' Zephyr Project Documentation. [Online]. Available:
+\url{https://docs.zephyrproject.org/latest/boards/weact/blackpill_f411ce/doc/index.html}. Accessed: Dec. 2026.
+
+\bibitem{zephyr_getting_started}
+The Zephyr Project, ``Getting started guide,'' Zephyr Project Documentation. [Online]. Available:
+\url{https://docs.zephyrproject.org/latest/develop/getting_started/index.html}. Accessed: Dec. 2026.
+
+\bibitem{instructables_xbox}
+Instructables, ``Xbox controller with ESP32,'' [Online]. Available:
+\url{https://www.instructables.com/Xbox-Controller-With-ESP32/}. Accessed: Dec. 2026.
+
+\bibitem{ble_gamepad_client}
+T. Bekas, ``BLE-Gamepad-Client,'' GitHub repository. [Online]. Available:
+\url{https://github.com/tbekas/BLE-Gamepad-Client}. Accessed: Dec. 2026.
+
+\bibitem{rnt_esp32_uart}
+Random Nerd Tutorials, ``ESP32 UART communication (serial) with Arduino IDE,'' [Online]. Available:
+\url{https://randomnerdtutorials.com/esp32-uart-communication-serial-arduino/}. Accessed: Dec. 2026.
+
+\bibitem{nxp_pca9685}
+NXP Semiconductors, \textit{PCA9685: 16-channel, 12-bit PWM Fm+ I$^2$C-bus LED controller}, Product data sheet.
+
+\bibitem{st_rm0383}
+STMicroelectronics, \textit{RM0383: STM32F411xC/E advanced Arm-based 32-bit MCUs}, Reference manual.
+
+\bibitem{zephyr_uart_api}
+The Zephyr Project, ``Universal Asynchronous Receiver-Transmitter (UART),'' Zephyr Project Documentation. [Online]. Available:
+\url{https://docs.zephyrproject.org/latest/hardware/peripherals/uart.html}. Accessed: Dec. 2026.
+
+\bibitem{zephyr_pwm_api}
+The Zephyr Project, ``Pulse Width Modulation (PWM),'' Zephyr Project Documentation. [Online]. Available:
+\url{https://docs.zephyrproject.org/latest/hardware/peripherals/pwm.html}. Accessed: Dec. 2026.
+
+\end{thebibliography}
+
+
+\appendix
+\phantomsection
+\addcontentsline{toc}{section}{Appendix}
+
+\end{document}
